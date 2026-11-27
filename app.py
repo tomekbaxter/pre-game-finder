@@ -401,6 +401,22 @@ def load_league_tables(leagues: tuple) -> dict:
 
 
 def _read_fixtures_once() -> pd.DataFrame:
+    """With odsrc (where the 1X2 price came from) once Supabase has the column; without it
+    every price is Bet365's, as before 2026-11-27."""
+    try:
+        return read_sql(FIXTURE_SELECT.format(extra=", first_seen_at, data_league, odsrc"))
+    except ProgrammingError as exc:
+        sqlstate = getattr(getattr(exc, "orig", None), "pgcode", None)
+        if sqlstate is None:
+            sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+        if sqlstate != "42703":
+            raise
+    df = _read_fixtures_base()
+    df["odsrc"] = None
+    return df
+
+
+def _read_fixtures_base() -> pd.DataFrame:
     """Only omit first_seen_at / data_league if PostgreSQL explicitly reports undefined column."""
     try:
         return read_sql(FIXTURE_SELECT.format(extra=", first_seen_at, data_league"))
@@ -462,6 +478,11 @@ def load_fixtures() -> pd.DataFrame:
         "xconvh": "XConvH", "xconva": "XConvA",
         "first_seen_at": "FirstSeen", "data_league": "DataLeague",
     })
+    # Price source (2026-11-27): Bet365, or the average of other bookmakers when BetsAPI has
+    # no Bet365 1X2 for the game. Same flag as the Discord alert: check Bet365 before betting.
+    src = df.pop("odsrc") if "odsrc" in df.columns else pd.Series(None, index=df.index, dtype=object)
+    df["Price"] = src.where(src.notna() & (src != "Bet365"), "Bet365")
+    df.loc[df["Price"] != "Bet365", "Price"] = "⚠️ " + df["Price"].astype(str)
 
     df["KickoffDT"] = pd.to_datetime(
         df["Date"].astype(str) + " " + df["Kickoff"].astype(str),
@@ -1254,7 +1275,7 @@ def _paint(intensity: float, target) -> str:
 
 
 CORE_COLS = ["EventID", "Date", "Kickoff", "HomeTeam", "AwayTeam", "League",
-             "Home", "Draw", "Away"]
+             "Home", "Draw", "Away", "Price"]
 SIGNAL_COLS = ["Added", "Side", "Pick", "AdvOdds", "Implied %", "Status", "Stake", "Filters", "Signal", "NeedsSODD",
                "Model %", "Market %", "True %", "Edge", "COSOD Adv", "COSOD Opp",
                "ESOT Gap", "xG Gap", "H2H SoT", "H2H Date",
