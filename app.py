@@ -443,6 +443,31 @@ def _read_fixtures_base() -> pd.DataFrame:
         return df
 
 
+def one_row_per_match(df: pd.DataFrame) -> pd.DataFrame:
+    """BetsAPI sometimes lists one match under two EventIDs (e.g. Primavera 2 under 124xxxxx and
+    135xxxxx). Keep one row per date + teams (2026-11-28, the user's rule): the one with Bet365's
+    own price, then any Bet365 price, then any price, then the newest EventID. The Price column
+    names the other EventID(s) so either can be found."""
+    if df.empty:
+        return df
+    price = df["Price"].astype(str)
+    rank = np.select([price.eq("Bet365") & df["Home"].fillna(0).gt(0),
+                      price.str.startswith("Bet365") & df["Home"].fillna(0).gt(0),
+                      df["Home"].fillna(0).gt(0)], [0, 1, 2], 3)
+    key = df["Date"].astype(str) + "|" + df["HomeTeam"].astype(str) + "|" + df["AwayTeam"].astype(str)
+    order = pd.DataFrame({"key": key, "rank": rank, "eid": pd.to_numeric(df["EventID"], errors="coerce")},
+                         index=df.index).sort_values(["key", "rank", "eid"], ascending=[True, True, False])
+    keep = order.drop_duplicates("key").index
+    others = order.groupby("key")["eid"].apply(list)
+    out = df.loc[keep].copy()
+    for i in out.index:
+        ids = [int(e) for e in others[key[i]] if pd.notna(e) and int(e) != int(out.at[i, "EventID"])]
+        if ids:
+            base = str(out.at[i, "Price"]).split(" (EventID")[0]
+            out.at[i, "Price"] = f"{base} (also EventID {', '.join(map(str, ids))})"
+    return out.sort_index()
+
+
 @st.cache_data(ttl=FIXTURES_TTL)
 def load_fixtures() -> pd.DataFrame:
     """
@@ -484,6 +509,7 @@ def load_fixtures() -> pd.DataFrame:
     df["Price"] = src.where(src.notna() & (src != "Bet365"), "Bet365")
     # 'Bet365 (EventID n)' is Bet365's own price under a duplicate EventID of the same match: no flag.
     df.loc[~df["Price"].astype(str).str.startswith("Bet365"), "Price"] = "⚠️ " + df["Price"].astype(str)
+    df = one_row_per_match(df)
 
     df["KickoffDT"] = pd.to_datetime(
         df["Date"].astype(str) + " " + df["Kickoff"].astype(str),
