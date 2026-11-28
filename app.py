@@ -482,7 +482,8 @@ def load_fixtures() -> pd.DataFrame:
     # no Bet365 1X2 for the game. Same flag as the Discord alert: check Bet365 before betting.
     src = df.pop("odsrc") if "odsrc" in df.columns else pd.Series(None, index=df.index, dtype=object)
     df["Price"] = src.where(src.notna() & (src != "Bet365"), "Bet365")
-    df.loc[df["Price"] != "Bet365", "Price"] = "⚠️ " + df["Price"].astype(str)
+    # 'Bet365 (EventID n)' is Bet365's own price under a duplicate EventID of the same match: no flag.
+    df.loc[~df["Price"].astype(str).str.startswith("Bet365"), "Price"] = "⚠️ " + df["Price"].astype(str)
 
     df["KickoffDT"] = pd.to_datetime(
         df["Date"].astype(str) + " " + df["Kickoff"].astype(str),
