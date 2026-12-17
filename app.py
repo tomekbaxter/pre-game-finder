@@ -44,8 +44,10 @@ CELL_BASE = np.array([23, 34, 54])  # matches SURFACE_2
 
 TZ = ZoneInfo("Europe/London")
 FIXTURES_TTL = 180
-STANDINGS_TTL = 900
-MATCHSTATS_TTL = 900
+# Standings and match stats change once a night: an hour keeps Supabase's disk IO budget
+# for everything else (2026-12-17).
+STANDINGS_TTL = 3600
+MATCHSTATS_TTL = 3600
 
 st.set_page_config(
     page_title="Pre-Game Finder",
